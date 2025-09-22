@@ -197,8 +197,77 @@ def transform_row(row: dict) -> Optional[dict]:
     return record
 
 
+def _find_csv_in_directory(root_dir: str) -> Optional[str]:
+    """Search recursively for a plausible quotes CSV inside a directory.
+
+    Preference order:
+    - Exact filename 'quotes.csv' (case-insensitive)
+    - Largest .csv file otherwise
+    """
+    candidates: List[Tuple[str, int]] = []
+    quotes_csv: Optional[str] = None
+    for base, _dirs, files in os.walk(root_dir):
+        for name in files:
+            if not name.lower().endswith('.csv'):
+                continue
+            full = os.path.join(base, name)
+            if name.lower() == 'quotes.csv':
+                quotes_csv = full
+            try:
+                size = os.path.getsize(full)
+            except OSError:
+                size = 0
+            candidates.append((full, size))
+    if quotes_csv:
+        return quotes_csv
+    if not candidates:
+        return None
+    # pick the largest csv
+    candidates.sort(key=lambda t: t[1], reverse=True)
+    return candidates[0][0]
+
+
+def _resolve_input_csv(in_arg: Optional[str]) -> str:
+    """Resolve input CSV path.
+
+    - If in_arg is a readable file path, return it.
+    - Otherwise, try downloading the Kaggle dataset via kagglehub and return the discovered CSV.
+    - Raises RuntimeError with a helpful message if nothing can be resolved.
+    """
+    if in_arg and os.path.isfile(in_arg):
+        return in_arg
+
+    # Attempt KaggleHub download
+    try:
+        import kagglehub  # type: ignore
+    except Exception as exc:
+        raise RuntimeError(
+            "Could not find input CSV and kagglehub is not available. "
+            "Install it with: pip install kagglehub"
+        ) from exc
+
+    dataset_dir = kagglehub.dataset_download("manann/quotes-500k")
+    csv_path = _find_csv_in_directory(dataset_dir)
+    if not csv_path:
+        raise RuntimeError(
+            f"Downloaded dataset to '{dataset_dir}' but no CSV was found."
+        )
+    return csv_path
+
+
 def main() -> int:
-    in_path = sys.argv[1] if len(sys.argv) > 1 else os.path.join('data', 'quotes.csv')
+    in_arg = sys.argv[1] if len(sys.argv) > 1 else None
+    # If no explicit CSV given, attempt to auto-resolve using KaggleHub.
+    # If that fails but a local default exists, it will be used.
+    try:
+        in_path = _resolve_input_csv(in_arg)
+    except RuntimeError:
+        # Fallback to legacy default if present
+        legacy_default = os.path.join('data', 'quotes.csv')
+        if os.path.isfile(legacy_default):
+            in_path = legacy_default
+        else:
+            raise
     out_path = sys.argv[2] if len(sys.argv) > 2 else os.path.join('data', 'quotes.jsonl')
 
     # Ensure output directory exists
