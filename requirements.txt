@@ -1,0 +1,8 @@
+torch>=2.0.0
+sentence-transformers
+chromadb
+nltk
+numpy
+tqdm
+flask
+kagglehub>=0.2.5
