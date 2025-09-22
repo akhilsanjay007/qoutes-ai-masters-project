@@ -1,4 +1,5 @@
 import json
+import argparse
 import logging
 import os
 import re
@@ -7,6 +8,9 @@ import time
 from typing import Dict, Iterable, List, Optional, Tuple
 
 import numpy as np
+import torch
+from math import ceil
+from tqdm import tqdm
 
 
 def clean_text(text: Optional[str]) -> str:
@@ -24,18 +28,12 @@ def clean_text(text: Optional[str]) -> str:
     return t
 
 
-def _ensure_nltk_sentence_tokenizer() -> None:
-    try:
-        import nltk  # noqa: F401
-        from nltk.tokenize import sent_tokenize  # noqa: F401
-    except Exception:
-        import nltk  # type: ignore
-        nltk.download("punkt", quiet=True)
-        # Newer NLTK sometimes needs this table package
-        try:
-            nltk.download("punkt_tab", quiet=True)  # type: ignore
-        except Exception:
-            pass
+def _regex_sentence_split(text: str) -> List[str]:
+    """Lightweight sentence splitter using regex punctuation boundaries."""
+    # Split on . ! ? followed by whitespace or end, preserving punctuation
+    parts = re.split(r"(?<=[.!?])\s+", text)
+    parts = [p.strip() for p in parts if p and p.strip()]
+    return parts if parts else [text]
 
 
 def chunk_text(text: str, tokenizer, max_tokens: int = 512) -> List[str]:
@@ -54,11 +52,8 @@ def chunk_text(text: str, tokenizer, max_tokens: int = 512) -> List[str]:
         # If tokenizer isn't available, fall back to conservative single chunk
         return [text]
 
-    _ensure_nltk_sentence_tokenizer()
-    from nltk.tokenize import sent_tokenize
-
-    sentences = [s.strip() for s in sent_tokenize(text) if s and s.strip()]
-    return sentences if sentences else [text]
+    # Fallback: regex-based sentence split (avoids external NLTK data)
+    return _regex_sentence_split(text)
 
 
 def embed_batch(model, texts: List[str], batch_size: int = 128, max_retries: int = 3) -> np.ndarray:
@@ -82,6 +77,11 @@ def embed_batch(model, texts: List[str], batch_size: int = 128, max_retries: int
             return emb
         except Exception as exc:  # noqa: BLE001 - want to catch any encoding failures
             last_err = exc
+            logging.warning("embed_batch error on attempt %d/%d: %s", attempt, max_retries, exc)
+            # If CUDA OOM, recommend reducing batch size and avoid long retries
+            if isinstance(exc, RuntimeError) and "out of memory" in str(exc).lower():
+                logging.error("CUDA OOM encountered. Try reducing --batch-size (current=%d)", batch_size)
+                raise
             time.sleep(delay)
             delay = min(delay * 2.0, 8.0)
     assert last_err is not None
@@ -118,6 +118,31 @@ def load_chroma(
             documents=documents[start:end],
         )
     return client, collection
+
+
+def get_chroma_collection(
+    persist_dir: str = os.path.join("chroma", "quotes"),
+    collection_name: str = "quotes",
+):
+    import chromadb
+
+    os.makedirs(persist_dir, exist_ok=True)
+    client = chromadb.PersistentClient(path=persist_dir)
+    collection = client.get_or_create_collection(name=collection_name)
+    return client, collection
+
+
+def fetch_existing_ids(collection, page_size: int = 50000) -> set:
+    existing: set = set()
+    offset = 0
+    while True:
+        res = collection.get(limit=page_size, offset=offset, include=["metadatas"])  # minimal payload
+        ids = res.get("ids", [])
+        if not ids:
+            break
+        existing.update(ids)
+        offset += len(ids)
+    return existing
 
 
 def _iter_jsonl(path: str) -> Iterable[Dict]:
@@ -159,6 +184,7 @@ def evaluate_recall(collection, model, tokenizer) -> None:
     queries = [
         "What does the Bible say about hope?",
         "What do Stoics say about grief?",
+        "I feel like I'm stuck",
     ]
 
     for q in queries:
@@ -176,6 +202,19 @@ def evaluate_recall(collection, model, tokenizer) -> None:
             trad = (meta or {}).get("tradition")
             auth = (meta or {}).get("author")
             print(f"  {i}. [{trad}] {auth} — {doc[:160]}" + ("..." if len(doc) > 160 else ""))
+
+
+def answer_query(collection, model, prompt: str, n_results: int = 5, where: Optional[Dict] = None) -> Dict:
+    """Retrieve top results for a natural-language prompt.
+
+    Lowercases only the query for semantic match; returns retrieved set.
+    """
+    q_proc = clean_text(prompt).lower()
+    q_emb = model.encode([q_proc], convert_to_numpy=True, show_progress_bar=False)
+    if q_emb.dtype != np.float32:
+        q_emb = q_emb.astype(np.float32, copy=False)
+    result = collection.query(query_embeddings=q_emb.tolist(), n_results=n_results, where=where or {})
+    return result
 
 
 def _maybe_generate_dataset(default_out: str) -> Optional[str]:
@@ -200,9 +239,20 @@ def _maybe_generate_dataset(default_out: str) -> Optional[str]:
 def main() -> int:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
 
-    # Inputs
-    jsonl_path = sys.argv[1] if len(sys.argv) > 1 else os.path.join("data", "quotes.jsonl")
-    persist_dir = sys.argv[2] if len(sys.argv) > 2 else os.path.join("chroma", "quotes")
+    # CLI
+    parser = argparse.ArgumentParser(description="Build embeddings and load into Chroma")
+    parser.add_argument("jsonl_path", nargs="?", default=os.path.join("data", "quotes.jsonl"))
+    parser.add_argument("persist_dir", nargs="?", default=os.path.join("chroma", "quotes"))
+    parser.add_argument("--batch-size", dest="batch_size", type=int, default=int(os.getenv("EMB_BATCH_SIZE", "128")))
+    parser.add_argument("--max-retries", dest="max_retries", type=int, default=int(os.getenv("EMB_MAX_RETRIES", "3")))
+    parser.add_argument("--resume", dest="resume", action="store_true", default=True, help="Skip IDs already present in Chroma")
+    parser.add_argument("--no-resume", dest="resume", action="store_false", help="Disable resume and re-embed all")
+    args = parser.parse_args()
+
+    jsonl_path = args.jsonl_path
+    persist_dir = args.persist_dir
+    cli_batch_size = int(args.batch_size)
+    cli_max_retries = int(args.max_retries)
 
     if not os.path.isfile(jsonl_path):
         logging.info("quotes.jsonl not found at %s; attempting to generate.", jsonl_path)
@@ -214,8 +264,17 @@ def main() -> int:
     # Load model
     from sentence_transformers import SentenceTransformer
     model_name = "sentence-transformers/all-mpnet-base-v2"
-    logging.info("Loading embedding model: %s", model_name)
-    model = SentenceTransformer(model_name)
+    # Device selection
+    device = "cuda" if torch.cuda.is_available() else "cpu"
+    if device == "cuda":
+        gpu_name = torch.cuda.get_device_name(0)
+        total_mem_gb = torch.cuda.get_device_properties(0).total_memory / (1024 ** 3)
+        logging.info("Using GPU: %s (%.2f GB)", gpu_name, total_mem_gb)
+    else:
+        logging.info("Using CPU (no CUDA detected)")
+
+    logging.info("Loading embedding model: %s on %s", model_name, device)
+    model = SentenceTransformer(model_name, device=device)
     tokenizer = getattr(model, "tokenizer", None)
 
     # Load records
@@ -266,18 +325,42 @@ def main() -> int:
     prep_secs = time.time() - start_prep
     logging.info("Prepared %d vectors from %d quotes in %.2fs", len(ids), num_quotes, prep_secs)
 
-    # Embed in batches
-    BATCH = 128
+    # Optionally resume by skipping IDs already present
+    skipped_due_to_resume = 0
+    if getattr(args, "resume", True):
+        logging.info("Resume enabled: scanning existing IDs in Chroma...")
+        _c_client, _c_coll = get_chroma_collection(persist_dir=persist_dir)
+        existing_ids = fetch_existing_ids(_c_coll)
+        if existing_ids:
+            keep_idx = []
+            for idx, _id in enumerate(ids):
+                if _id not in existing_ids:
+                    keep_idx.append(idx)
+            skipped_due_to_resume = len(ids) - len(keep_idx)
+            if skipped_due_to_resume > 0:
+                ids = [ids[i] for i in keep_idx]
+                documents = [documents[i] for i in keep_idx]
+                metadatas = [metadatas[i] for i in keep_idx]
+                logging.info("Resume: skipping %d existing vectors; %d to embed", skipped_due_to_resume, len(ids))
+
+    # Embed in batches (configurable via CLI/env)
+    BATCH = cli_batch_size
+    MAX_RETRIES = cli_max_retries
     embeddings_list: List[np.ndarray] = []
     batch_times: List[float] = []
-    for i in range(0, len(documents), BATCH):
+    total_batches = ceil(len(documents) / max(BATCH, 1)) if documents else 0
+    for i in tqdm(range(0, len(documents), BATCH), total=total_batches, desc="Embedding", unit="batch"):
         batch_docs = documents[i : i + BATCH]
         t0 = time.time()
-        emb = embed_batch(model, batch_docs, batch_size=BATCH, max_retries=3)
+        emb = embed_batch(model, batch_docs, batch_size=BATCH, max_retries=MAX_RETRIES)
         dt = time.time() - t0
         embeddings_list.append(emb)
         batch_times.append(dt)
         logging.info("Embedded batch %d-%d (size %d) in %.2fs", i, i + len(batch_docs) - 1, len(batch_docs), dt)
+        if device == "cuda":
+            allocated_gb = torch.cuda.memory_allocated(0) / (1024 ** 3)
+            reserved_gb = torch.cuda.memory_reserved(0) / (1024 ** 3)
+            logging.info("GPU mem: allocated=%.2f GB, reserved=%.2f GB", allocated_gb, reserved_gb)
 
     if not embeddings_list:
         logging.error("No embeddings produced.")
@@ -292,8 +375,19 @@ def main() -> int:
     client, collection = load_chroma(ids, embeddings, metadatas, documents, persist_dir=persist_dir)
     count = collection.count()
 
-    # Evaluation queries
+    # Evaluation queries (includes a stuck prompt)
     evaluate_recall(collection, model, tokenizer)
+    stuck = "I feel like I'm stuck"
+    res = answer_query(collection, model, stuck, n_results=3)
+    ids = res.get("ids", [[]])[0]
+    docs = res.get("documents", [[]])[0]
+    metas = res.get("metadatas", [[]])[0]
+    print(f"\nAnswer candidates for: {stuck}")
+    for i, (rid, doc, meta) in enumerate(zip(ids, docs, metas), start=1):
+        src = (meta or {}).get("source")
+        trad = (meta or {}).get("tradition")
+        auth = (meta or {}).get("author")
+        print(f"  {i}. [{trad}] {auth} — {doc[:160]}" + ("..." if len(doc) > 160 else ""))
 
     # Summary stats
     avg_batch_time = (sum(batch_times) / len(batch_times)) if batch_times else 0.0
@@ -301,7 +395,10 @@ def main() -> int:
     print(f"Quotes processed: {num_quotes}")
     print(f"Vectors inserted: {count}")
     print(f"Avg embed time per batch (n={len(batch_times)}): {avg_batch_time:.2f}s")
+    print(f"Embed batch size: {BATCH}; max retries: {MAX_RETRIES}")
     print(f"Chroma persist dir: {os.path.abspath(persist_dir)}")
+    if skipped_due_to_resume:
+        print(f"Skipped (already existed): {skipped_due_to_resume}")
 
     return 0
 
