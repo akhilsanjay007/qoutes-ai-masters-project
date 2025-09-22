@@ -1,0 +1,5 @@
+sentence-transformers==3.0.1
+chromadb==0.5.5
+nltk==3.9
+numpy>=1.23
+kagglehub>=0.2.5
