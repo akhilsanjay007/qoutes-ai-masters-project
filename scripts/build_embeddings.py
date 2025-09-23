@@ -98,6 +98,27 @@ def embed_batch(model, texts: List[str], batch_size: int = 128, max_retries: int
     raise last_err
 
 
+def _sanitize_metadata(meta: Dict) -> Dict:
+    """Return metadata with only Chroma-allowed scalar types.
+
+    - Drop None values
+    - Convert lists/tuples to comma-separated strings
+    - Convert other non-scalars to strings
+    """
+    cleaned: Dict = {}
+    for key, value in (meta or {}).items():
+        if value is None:
+            continue
+        if isinstance(value, (str, int, float, bool)):
+            cleaned[key] = value
+        elif isinstance(value, (list, tuple)):
+            items = [str(x) for x in value if x is not None]
+            cleaned[key] = ",".join(items)
+        else:
+            cleaned[key] = str(value)
+    return cleaned
+
+
 def load_chroma(
     ids: List[str],
     embeddings: np.ndarray,
@@ -309,28 +330,32 @@ def main() -> int:
             ids.append(base_id)
             documents.append(pieces[0])
             metadatas.append(
-                {
-                    "author": r.get("author"),
-                    "source": r.get("source"),
-                    "themes": r.get("themes") or [],
-                    "tradition": r.get("tradition"),
-                    "original": r.get("quote_original"),
-                }
-            )
-        else:
-            for i, piece in enumerate(pieces, start=1):
-                ids.append(f"{base_id}-p{i}")
-                documents.append(piece)
-                metadatas.append(
+                _sanitize_metadata(
                     {
                         "author": r.get("author"),
                         "source": r.get("source"),
                         "themes": r.get("themes") or [],
                         "tradition": r.get("tradition"),
                         "original": r.get("quote_original"),
-                        "parent_id": base_id,
-                        "part_index": i,
                     }
+                )
+            )
+        else:
+            for i, piece in enumerate(pieces, start=1):
+                ids.append(f"{base_id}-p{i}")
+                documents.append(piece)
+                metadatas.append(
+                    _sanitize_metadata(
+                        {
+                            "author": r.get("author"),
+                            "source": r.get("source"),
+                            "themes": r.get("themes") or [],
+                            "tradition": r.get("tradition"),
+                            "original": r.get("quote_original"),
+                            "parent_id": base_id,
+                            "part_index": i,
+                        }
+                    )
                 )
     prep_secs = time.time() - start_prep
     logging.info("Prepared %d vectors from %d quotes in %.2fs", len(ids), num_quotes, prep_secs)
