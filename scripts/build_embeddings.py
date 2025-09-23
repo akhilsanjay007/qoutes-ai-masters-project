@@ -12,6 +12,16 @@ import torch
 from math import ceil
 from tqdm import tqdm
 
+# Use pysqlite3 if system sqlite3 < 3.35.0 (required by Chroma PersistentClient)
+try:
+    import sqlite3 as _sqlite3
+    _ver_tuple = tuple(int(x) for x in _sqlite3.sqlite_version.split("."))
+    if _ver_tuple < (3, 35, 0):
+        import pysqlite3 as _pysqlite3  # type: ignore
+        sys.modules["sqlite3"] = _pysqlite3
+except Exception:
+    pass
+
 
 def clean_text(text: Optional[str]) -> str:
     """Normalize quote text: strip, remove non-UTF8, collapse spaces.

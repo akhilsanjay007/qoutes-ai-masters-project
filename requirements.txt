@@ -5,4 +5,5 @@ nltk
 numpy
 tqdm
 flask
+pysqlite3-binary
  
