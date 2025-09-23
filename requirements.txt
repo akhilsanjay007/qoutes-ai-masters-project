@@ -5,4 +5,4 @@ nltk
 numpy
 tqdm
 flask
-kagglehub>=0.2.5
+ 

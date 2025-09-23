@@ -231,34 +231,22 @@ def _resolve_input_csv(in_arg: Optional[str]) -> str:
     """Resolve input CSV path.
 
     - If in_arg is a readable file path, return it.
-    - Otherwise, try downloading the Kaggle dataset via kagglehub and return the discovered CSV.
+    - Otherwise, use default 'data/quotes.csv' if present.
     - Raises RuntimeError with a helpful message if nothing can be resolved.
     """
     if in_arg and os.path.isfile(in_arg):
         return in_arg
-
-    # Attempt KaggleHub download
-    try:
-        import kagglehub  # type: ignore
-    except Exception as exc:
-        raise RuntimeError(
-            "Could not find input CSV and kagglehub is not available. "
-            "Install it with: pip install kagglehub"
-        ) from exc
-
-    dataset_dir = kagglehub.dataset_download("manann/quotes-500k")
-    csv_path = _find_csv_in_directory(dataset_dir)
-    if not csv_path:
-        raise RuntimeError(
-            f"Downloaded dataset to '{dataset_dir}' but no CSV was found."
-        )
-    return csv_path
+    default_csv = os.path.join('data', 'quotes.csv')
+    if os.path.isfile(default_csv):
+        return default_csv
+    raise RuntimeError(
+        "Input CSV not found. Provide a path to 'quotes.csv' or place it at 'data/quotes.csv'."
+    )
 
 
 def main() -> int:
     in_arg = sys.argv[1] if len(sys.argv) > 1 else None
-    # If no explicit CSV given, attempt to auto-resolve using KaggleHub.
-    # If that fails but a local default exists, it will be used.
+    # Resolve CSV from explicit path or local default only.
     try:
         in_path = _resolve_input_csv(in_arg)
     except RuntimeError:

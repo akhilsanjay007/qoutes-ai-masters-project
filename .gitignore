@@ -1,4 +1,4 @@
-﻿data/*.csv
+﻿!data/quotes.csv
 data/*.jsonl
 .venv/
 __pycache__/
