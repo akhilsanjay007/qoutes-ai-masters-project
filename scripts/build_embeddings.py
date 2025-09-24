@@ -49,17 +49,26 @@ def _regex_sentence_split(text: str) -> List[str]:
 def chunk_text(text: str, tokenizer, max_tokens: int = 512) -> List[str]:
     """Return [text] if within token limit, else sentence-split into chunks.
 
-    - Uses the model's tokenizer to estimate token length.
+    - Uses the model's tokenizer to estimate token length without emitting warnings.
     - If over limit, returns list of sentences (not re-packed) to keep it simple.
     """
     if not text:
         return []
+    if tokenizer is None:
+        return [text]
     try:
-        token_ids = tokenizer.encode(text, add_special_tokens=True, truncation=False)
-        if len(token_ids) <= max_tokens:
+        out = tokenizer(
+            text,
+            add_special_tokens=True,
+            truncation=True,
+            max_length=max_tokens,
+            return_overflowing_tokens=True,
+        )
+        # If nothing was truncated and no overflow produced, it's within limit
+        if isinstance(out, dict) and out.get("num_truncated_tokens", 0) == 0 and not out.get("overflowing_tokens"):
             return [text]
     except Exception:
-        # If tokenizer isn't available, fall back to conservative single chunk
+        # If tokenizer isn't available/compatible, fall back to conservative single chunk
         return [text]
 
     # Fallback: regex-based sentence split (avoids external NLTK data)
@@ -126,6 +135,8 @@ def load_chroma(
     documents: List[str],
     persist_dir: str = os.path.join("chroma", "quotes"),
     collection_name: str = "quotes",
+    *,
+    chunk_size: Optional[int] = None,
 ):
     """Load vectors into a Chroma persistent collection.
 
@@ -137,16 +148,67 @@ def load_chroma(
     client = chromadb.PersistentClient(path=persist_dir)
     collection = client.get_or_create_collection(name=collection_name)
 
-    # Upsert in manageable chunks to limit memory
-    CHUNK = 2000
+    # Upsert in manageable chunks to limit memory (tunable via CLI/env)
+    CHUNK = (
+        int(chunk_size)
+        if isinstance(chunk_size, int) and chunk_size > 0
+        else int(os.getenv("CHROMA_UPSERT_CHUNK", "10000"))
+    )
     total = len(ids)
-    for start in range(0, total, CHUNK):
+    # Choose add() when collection is empty for a slight speedup
+    is_empty = False
+    try:
+        is_empty = collection.count() == 0
+    except Exception:
+        pass
+
+    for start in tqdm(range(0, total, CHUNK), total=(total + CHUNK - 1) // CHUNK, desc="Loading to Chroma", unit="chunk"):
         end = min(start + CHUNK, total)
-        collection.upsert(
-            ids=ids[start:end],
-            embeddings=embeddings[start:end].tolist(),
-            metadatas=metadatas[start:end],
-            documents=documents[start:end],
+        chunk_ids = ids[start:end]
+        chunk_emb = embeddings[start:end].tolist()
+        chunk_meta = metadatas[start:end]
+        chunk_docs = documents[start:end]
+
+        # Retry upserts to tolerate transient backend issues
+        last_err: Optional[BaseException] = None
+        t0 = time.time()
+        for attempt in range(1, 4):
+            try:
+                if is_empty:
+                    collection.add(
+                        ids=chunk_ids,
+                        embeddings=chunk_emb,
+                        metadatas=chunk_meta,
+                        documents=chunk_docs,
+                    )
+                else:
+                    collection.upsert(
+                        ids=chunk_ids,
+                        embeddings=chunk_emb,
+                        metadatas=chunk_meta,
+                        documents=chunk_docs,
+                    )
+                break
+            except Exception as exc:  # noqa: BLE001
+                last_err = exc
+                logging.warning(
+                    "Chroma %s failed for %d-%d on attempt %d/3: %s",
+                    "add" if is_empty else "upsert",
+                    start,
+                    end - 1,
+                    attempt,
+                    exc,
+                )
+                time.sleep(min(2 ** attempt, 8))
+        dt = time.time() - t0
+        if last_err is not None and attempt == 3:
+            raise last_err
+        logging.info(
+            "Chroma %s %d-%d in %.2fs",
+            "added" if is_empty else "upserted",
+            start,
+            end - 1,
+            dt,
         )
     return client, collection
 
@@ -308,6 +370,20 @@ def main() -> int:
     model = SentenceTransformer(model_name, device=device)
     tokenizer = getattr(model, "tokenizer", None)
 
+    # Suppress HF tokenizer sequence-length warnings
+    try:
+        from transformers.utils import logging as hf_logging  # type: ignore
+        hf_logging.set_verbosity_error()
+    except Exception:
+        pass
+
+    # Align chunking with the model/tokenizer limits to avoid warnings
+    tok_limit = min(
+        512,
+        getattr(model, "max_seq_length", 512),
+        getattr(tokenizer, "model_max_length", 512) if tokenizer else 512,
+    )
+
     # Load records
     logging.info("Loading records from %s", jsonl_path)
     records = _load_records(jsonl_path)
@@ -323,7 +399,7 @@ def main() -> int:
     for r in records:
         base_id = r["id"] or os.urandom(8).hex()
         quote = r["quote"]
-        pieces = chunk_text(quote, tokenizer, max_tokens=512)
+        pieces = chunk_text(quote, tokenizer, max_tokens=tok_limit)
         if not pieces:
             continue
         if len(pieces) == 1:
@@ -407,7 +483,15 @@ def main() -> int:
 
     # Load into Chroma
     logging.info("Loading %d vectors into Chroma at %s", len(ids), persist_dir)
-    client, collection = load_chroma(ids, embeddings, metadatas, documents, persist_dir=persist_dir)
+    # Smaller chunk size can avoid long pauses on some backends; override via env CHROMA_UPSERT_CHUNK
+    client, collection = load_chroma(
+        ids,
+        embeddings,
+        metadatas,
+        documents,
+        persist_dir=persist_dir,
+        chunk_size=int(os.getenv("CHROMA_UPSERT_CHUNK", "5000")),
+    )
     count = collection.count()
 
     # Evaluation queries (includes a stuck prompt)
