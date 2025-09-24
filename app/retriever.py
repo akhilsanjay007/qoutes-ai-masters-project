@@ -1,45 +1,36 @@
 import os
-from typing import List, Optional, Dict, Any
+from typing import List, Optional, Dict
 
-from llama_index.core import VectorStoreIndex, StorageContext, Document
-from llama_index.core.embeddings import resolve_embed_model
+from llama_index.core import VectorStoreIndex, StorageContext, QueryBundle
+from llama_index.core.schema import NodeWithScore
 from llama_index.vector_stores.chroma import ChromaVectorStore
-import chromadb
+from llama_index.embeddings.huggingface import HuggingFaceEmbedding
 
 
-def _get_chroma_collection(
+def get_chroma_retriever(
     persist_dir: str = os.path.join("chroma", "quotes"),
     collection_name: str = "quotes",
+    top_k: int = 5,
 ):
+    """Return a LlamaIndex retriever backed by existing Chroma collection.
+
+    Expects vectors to already be loaded into Chroma at persist_dir/collection_name.
+    """
+    import chromadb
+
     os.makedirs(persist_dir, exist_ok=True)
     client = chromadb.PersistentClient(path=persist_dir)
     collection = client.get_or_create_collection(name=collection_name)
-    return client, collection
-
-
-def build_retriever(
-    persist_dir: str = os.path.join("chroma", "quotes"),
-    collection_name: str = "quotes",
-    embed_model: Optional[str] = None,
-    top_k: int = 5,
-):
-    """Create a LlamaIndex retriever backed by an existing Chroma collection.
-
-    - Uses the embeddings already stored in Chroma; no re-embedding performed.
-    - Optionally sets an embedding model for query time (defaults to LlamaIndex preset if None).
-    """
-    _client, collection = _get_chroma_collection(persist_dir=persist_dir, collection_name=collection_name)
 
     vector_store = ChromaVectorStore(chroma_collection=collection)
+    # Use local sentence-transformers model for query embeddings
+    embed_model = HuggingFaceEmbedding(model_name="sentence-transformers/all-mpnet-base-v2")
     storage_context = StorageContext.from_defaults(vector_store=vector_store)
-
-    # LlamaIndex requires an embed model for queries. If None, it selects a default.
-    if embed_model:
-        em = resolve_embed_model(embed_model)
-        index = VectorStoreIndex.from_vector_store(vector_store=vector_store, storage_context=storage_context, embed_model=em)
-    else:
-        index = VectorStoreIndex.from_vector_store(vector_store=vector_store, storage_context=storage_context)
-
+    index = VectorStoreIndex.from_vector_store(
+        vector_store=vector_store,
+        storage_context=storage_context,
+        embed_model=embed_model,
+    )
     retriever = index.as_retriever(similarity_top_k=top_k)
     return retriever
 
@@ -49,31 +40,30 @@ def retrieve(
     top_k: int = 5,
     persist_dir: str = os.path.join("chroma", "quotes"),
     collection_name: str = "quotes",
-    embed_model: Optional[str] = None,
-) -> List[Dict[str, Any]]:
-    """Run a retrieval query and return a simplified list of results.
+) -> List[NodeWithScore]:
+    """Convenience function: run a retrieval query and return nodes with scores."""
+    retriever = get_chroma_retriever(persist_dir=persist_dir, collection_name=collection_name, top_k=top_k)
+    result = retriever.retrieve(QueryBundle(query))
+    return result
 
-    Each result contains: id, text, score, and metadata as stored in Chroma.
-    """
-    retriever = build_retriever(persist_dir=persist_dir, collection_name=collection_name, embed_model=embed_model, top_k=top_k)
-    nodes = retriever.retrieve(query)
-    results: List[Dict[str, Any]] = []
+
+def retrieve_texts(
+    query: str,
+    top_k: int = 5,
+    persist_dir: str = os.path.join("chroma", "quotes"),
+    collection_name: str = "quotes",
+) -> List[Dict]:
+    """Return a simplified list of {text, score, metadata} from retrieval results."""
+    nodes = retrieve(query, top_k=top_k, persist_dir=persist_dir, collection_name=collection_name)
+    out: List[Dict] = []
     for n in nodes:
-        meta = n.metadata or {}
-        results.append(
+        out.append(
             {
-                "id": meta.get("id") or getattr(n, "doc_id", None) or getattr(n, "node_id", None),
-                "text": n.get_content() if hasattr(n, "get_content") else getattr(n, "text", ""),
+                "text": n.node.get_content() if hasattr(n, "node") else getattr(n, "text", ""),
                 "score": getattr(n, "score", None),
-                "metadata": meta,
+                "metadata": getattr(n.node, "metadata", {}) if hasattr(n, "node") else {},
             }
         )
-    return results
+    return out
 
-
-if __name__ == "__main__":
-    # Tiny manual test
-    for r in retrieve("I feel like I'm stuck", top_k=3):
-        print(f"[{r.get('metadata', {}).get('tradition')}] {r.get('metadata', {}).get('author')} — {r['text'][:120]}")
-
-
+ 
