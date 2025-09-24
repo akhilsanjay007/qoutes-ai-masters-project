@@ -3,6 +3,7 @@ from typing import List, Optional, Dict, Any
 
 from llama_index.core import VectorStoreIndex, StorageContext, Document
 from llama_index.core.embeddings import resolve_embed_model
+from llama_index.embeddings.huggingface import HuggingFaceEmbedding
 from llama_index.vector_stores.chroma import ChromaVectorStore
 import chromadb
 
@@ -33,12 +34,18 @@ def build_retriever(
     vector_store = ChromaVectorStore(chroma_collection=collection)
     storage_context = StorageContext.from_defaults(vector_store=vector_store)
 
-    # LlamaIndex requires an embed model for queries. If None, it selects a default.
+    # LlamaIndex requires an embed model for queries. Default to a local HF model.
     if embed_model:
         em = resolve_embed_model(embed_model)
-        index = VectorStoreIndex.from_vector_store(vector_store=vector_store, storage_context=storage_context, embed_model=em)
     else:
-        index = VectorStoreIndex.from_vector_store(vector_store=vector_store, storage_context=storage_context)
+        # Use the same model family as embeddings script for semantic consistency
+        # all-mpnet-base-v2 (sentence-transformers) via HF backend
+        em = HuggingFaceEmbedding(model_name="sentence-transformers/all-mpnet-base-v2")
+    index = VectorStoreIndex.from_vector_store(
+        vector_store=vector_store,
+        storage_context=storage_context,
+        embed_model=em,
+    )
 
     retriever = index.as_retriever(similarity_top_k=top_k)
     return retriever
@@ -69,11 +76,5 @@ def retrieve(
             }
         )
     return results
-
-
-if __name__ == "__main__":
-    # Tiny manual test
-    for r in retrieve("I feel like I'm stuck", top_k=3):
-        print(f"[{r.get('metadata', {}).get('tradition')}] {r.get('metadata', {}).get('author')} — {r['text'][:120]}")
 
 
