@@ -5,5 +5,7 @@ nltk
 numpy
 tqdm
 flask
-pysqlite3-binary
+llama-index-core
+llama-index-vector-stores-chroma
+duckdb
  
