@@ -1,6 +1,8 @@
 import os
 from typing import List, Optional, Dict
 
+from app.config import SETTINGS
+
 from llama_index.core import VectorStoreIndex, StorageContext, QueryBundle
 from llama_index.core.schema import NodeWithScore
 from llama_index.vector_stores.chroma import ChromaVectorStore
@@ -8,9 +10,9 @@ from llama_index.embeddings.huggingface import HuggingFaceEmbedding
 
 
 def get_chroma_retriever(
-    persist_dir: str = os.path.join("chroma", "quotes"),
-    collection_name: str = "quotes",
-    top_k: int = 5,
+    persist_dir: str = str(SETTINGS.paths.chroma_db_dir),
+    collection_name: str = SETTINGS.retrieval.collection_name,
+    top_k: int = SETTINGS.retrieval.top_k,
 ):
     """Return a LlamaIndex retriever backed by existing Chroma collection.
 
@@ -24,7 +26,7 @@ def get_chroma_retriever(
 
     vector_store = ChromaVectorStore(chroma_collection=collection)
     # Use local sentence-transformers model for query embeddings
-    embed_model = HuggingFaceEmbedding(model_name="sentence-transformers/all-mpnet-base-v2")
+    embed_model = HuggingFaceEmbedding(model_name=SETTINGS.retrieval.embedding_model_name)
     storage_context = StorageContext.from_defaults(vector_store=vector_store)
     index = VectorStoreIndex.from_vector_store(
         vector_store=vector_store,
@@ -57,11 +59,19 @@ def retrieve_texts(
     nodes = retrieve(query, top_k=top_k, persist_dir=persist_dir, collection_name=collection_name)
     out: List[Dict] = []
     for n in nodes:
+        meta = getattr(n.node, "metadata", {}) if hasattr(n, "node") else {}
+        # Prefer full original quote if present in metadata; else use chunk content
+        full_original = (meta or {}).get("original")
+        if isinstance(full_original, str) and full_original.strip():
+            text_value = full_original.strip()
+        else:
+            text_value = n.node.get_content() if hasattr(n, "node") else getattr(n, "text", "")
+
         out.append(
             {
-                "text": n.node.get_content() if hasattr(n, "node") else getattr(n, "text", ""),
+                "text": text_value,
                 "score": getattr(n, "score", None),
-                "metadata": getattr(n.node, "metadata", {}) if hasattr(n, "node") else {},
+                "metadata": meta,
             }
         )
     return out
