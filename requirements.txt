@@ -5,6 +5,8 @@ nltk
 numpy
 tqdm
 flask
+fastapi
+uvicorn
 llama-index-core
 llama-index-vector-stores-chroma
 llama-index-embeddings-huggingface
