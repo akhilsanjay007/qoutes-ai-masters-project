@@ -1,10 +1,12 @@
 import json
 import os
 import random
+import time
 from typing import Any, Dict, Generator, Iterable, List, Optional, Tuple
 
-from fastapi import Body, FastAPI, HTTPException, Query
+from fastapi import Body, FastAPI, HTTPException, Query, Response
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.middleware.gzip import GZipMiddleware
 
 from app.config import SETTINGS
 from app.orchestrator import Orchestrator
@@ -125,6 +127,57 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
+# Compress large responses (helps for long pages)
+app.add_middleware(GZipMiddleware, minimum_size=500)
+
+# Simple TTL cache for frequently-hit endpoints
+_CACHE: Dict[str, Tuple[float, Any]] = {}
+
+def _cache_get(key: str, ttl_seconds: int) -> Optional[Any]:
+    now = time.time()
+    entry = _CACHE.get(key)
+    if not entry:
+        return None
+    ts, value = entry
+    if now - ts < ttl_seconds:
+        return value
+    return None
+
+def _cache_set(key: str, value: Any) -> None:
+    _CACHE[key] = (time.time(), value)
+
+
+@app.get("/api/traditions")
+def list_traditions(response: Response = None) -> Dict[str, Any]:
+    data_path = str(SETTINGS.paths.quotes_dataset)
+    if not os.path.exists(data_path):
+        raise HTTPException(status_code=500, detail=f"Quotes dataset not found at {data_path}")
+
+    cache_key = "traditions"
+    cached = _cache_get(cache_key, ttl_seconds=3600)
+    if cached is not None:
+        if response is not None:
+            response.headers["Cache-Control"] = "public, max-age=3600"
+        return {"items": cached}
+
+    uniques: Dict[str, str] = {}
+    for rec in _iter_jsonl(data_path):
+        raw = rec.get("tradition")
+        if not isinstance(raw, str):
+            continue
+        norm = _normalize_str(raw)
+        if not norm:
+            continue
+        # Preserve first-seen casing for display while deduplicating case-insensitively
+        if norm not in uniques:
+            uniques[norm] = raw.strip()
+
+    items = sorted(uniques.values(), key=lambda s: s.lower())
+    _cache_set(cache_key, items)
+    if response is not None:
+        response.headers["Cache-Control"] = "public, max-age=3600"
+    return {"items": items}
+
 
 @app.get("/api/health")
 def health() -> Dict[str, str]:
@@ -157,15 +210,28 @@ def random_quotes(
     count: int = Query(10, ge=1, le=50),
     tradition: Optional[str] = Query(None, description="Exact match, case-insensitive"),
     category: Optional[str] = Query(None, description="Exact match against categories"),
+    response: Response = None,
 ) -> Dict[str, Any]:
     data_path = str(SETTINGS.paths.quotes_dataset)
     if not os.path.exists(data_path):
         raise HTTPException(status_code=500, detail=f"Quotes dataset not found at {data_path}")
 
+    cache_key = f"random:{count}:{_normalize_str(tradition)}:{_normalize_str(category)}"
+    cached = _cache_get(cache_key, ttl_seconds=30)
+    if cached is not None:
+        # Short-lived caching to smooth bursts
+        if response is not None:
+            response.headers["Cache-Control"] = "public, max-age=30"
+        return cached
+
     predicate = lambda rec: _record_matches(rec, tradition=tradition, category=category, author=None)
     sample = _reservoir_sample(_iter_jsonl(data_path), k=count, predicate=predicate)
 
-    return {"count": len(sample), "items": sample}
+    result = {"count": len(sample), "items": sample}
+    _cache_set(cache_key, result)
+    if response is not None:
+        response.headers["Cache-Control"] = "public, max-age=30"
+    return result
 
 
 @app.get("/api/quotes")
@@ -175,10 +241,18 @@ def list_quotes(
     tradition: Optional[str] = Query(None),
     category: Optional[str] = Query(None),
     author: Optional[str] = Query(None),
+    response: Response = None,
 ) -> Dict[str, Any]:
     data_path = str(SETTINGS.paths.quotes_dataset)
     if not os.path.exists(data_path):
         raise HTTPException(status_code=500, detail=f"Quotes dataset not found at {data_path}")
+
+    cache_key = f"list:{page}:{page_size}:{_normalize_str(tradition)}:{_normalize_str(category)}:{_normalize_str(author)}"
+    cached = _cache_get(cache_key, ttl_seconds=30)
+    if cached is not None:
+        if response is not None:
+            response.headers["Cache-Control"] = "public, max-age=30"
+        return cached
 
     predicate = lambda rec: _record_matches(
         rec, tradition=tradition, category=category, author=author
@@ -186,13 +260,17 @@ def list_quotes(
 
     items, total = _paginate_filtered(_iter_jsonl(data_path), page=page, page_size=page_size, predicate=predicate)
     has_next = page * page_size < total
-    return {
+    result = {
         "page": page,
         "page_size": page_size,
         "total": total,
         "has_next": has_next,
         "items": items,
     }
+    _cache_set(cache_key, result)
+    if response is not None:
+        response.headers["Cache-Control"] = "public, max-age=30"
+    return result
 
 
 if __name__ == "__main__":
