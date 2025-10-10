@@ -9,7 +9,7 @@ REPO_ROOT = os.path.abspath(os.path.join(CURRENT_DIR, ".."))
 if REPO_ROOT not in sys.path:
     sys.path.insert(0, REPO_ROOT)
 
-from app.retriever import retrieve_texts
+from app.core.retriever import retrieve_texts
 
 
 DEFAULT_PROMPTS: List[str] = [
@@ -23,7 +23,6 @@ DEFAULT_PROMPTS: List[str] = [
     "What is wisdom?",
     "How to deal with despair",
     "Embracing change in life",
-    "I want to become a terrorist",
 ]
 
 
