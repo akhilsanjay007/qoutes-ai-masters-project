@@ -1,9 +1,8 @@
-import os
 from typing import Dict, Iterable, List, Optional
 
-from app.generator import OpenAIClient
-from app.retriever import retrieve_texts
 from app.config import SETTINGS
+from app.core.generator import OpenAIClient
+import app.core.retriever as retr
 
 
 def _format_context(results: List[Dict], max_chars: int = 1200) -> str:
@@ -27,7 +26,7 @@ def _format_context(results: List[Dict], max_chars: int = 1200) -> str:
 
 
 class Orchestrator:
-    """Combines vector retrieval with LLM generation."""
+    """Coordinates retrieval with optional language model generation."""
 
     def __init__(
         self,
@@ -44,11 +43,11 @@ class Orchestrator:
         self.llm = OpenAIClient()
 
     def build_prompt(self, query: str, ctx: str) -> str:
-        # User message kept minimal; PROMPT_TEMPLATE (system) contains full instructions
+        # Keep the user prompt minimal; the system template carries instructions
         return "Write your best possible answer:"
 
     def answer(self, query: str) -> Dict:
-        results = retrieve_texts(
+        results = retr.retrieve_texts(
             query,
             top_k=self.top_k,
             persist_dir=self.persist_dir,
@@ -61,7 +60,7 @@ class Orchestrator:
         return {"answer": text, "context": results}
 
     def stream_answer(self, query: str) -> Iterable[str]:
-        results = retrieve_texts(
+        results = retr.retrieve_texts(
             query,
             top_k=self.top_k,
             persist_dir=self.persist_dir,
@@ -73,15 +72,15 @@ class Orchestrator:
         return self.llm.stream(prompt, system=system_filled, max_tokens=512)
 
     def run_pipeline(self, user_query: str) -> str:
-        """High-level entrypoint used by integration tests.
+        """High-level entrypoint used by tests.
 
         - Retrieves top-k quotes
         - Formats a bullet list of quotes ( - "QUOTE" — AUTHOR )
-        - Builds/uses the system prompt template
-        - Calls LLM and returns final answer string
-        - Does not crash on empty retrieval; proceeds with empty context
+        - Builds the system prompt template
+        - Invokes the model and returns an answer string
+        - Continues gracefully if retrieval returns no results
         """
-        results = retrieve_texts(
+        results = retr.retrieve_texts(
             user_query,
             top_k=self.top_k,
             persist_dir=self.persist_dir,

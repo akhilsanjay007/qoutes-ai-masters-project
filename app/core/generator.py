@@ -5,7 +5,7 @@ from app.config import SETTINGS
 
 
 class OpenAIClient:
-    """Thin wrapper around OpenAI Chat Completions."""
+    """Lightweight wrapper around the OpenAI chat completions API."""
 
     def __init__(self) -> None:
         try:

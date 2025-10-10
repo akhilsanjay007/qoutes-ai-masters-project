@@ -36,9 +36,11 @@ const PaginationLink = ({ className, isActive, size = "icon", ...props }: Pagina
     aria-current={isActive ? "page" : undefined}
     className={cn(
       buttonVariants({
-        variant: isActive ? "outline" : "ghost",
+        variant: isActive ? "outline" : "secondary",
         size,
       }),
+      // Ensure adequate contrast for page numbers on busy/dark backgrounds
+      !isActive && "text-foreground",
       className,
     )}
     {...props}

@@ -21,6 +21,8 @@ import {
 } from "@/components/ui/pagination";
 import { Search, Loader2, Volume2 } from "lucide-react";
 import { api, type Quote as ApiQuote } from "@/lib/api";
+import AsyncCategorySelect from "@/components/AsyncCategorySelect";
+import AsyncAuthorSelect from "@/components/AsyncAuthorSelect";
 
 interface Quote {
   quote: string;
@@ -50,6 +52,7 @@ const QuoteBrowser = () => {
         tradition: tradition && tradition !== "all" ? tradition : undefined,
         category: category && category !== "all" ? category : undefined,
         author: author || undefined,
+        q: searchKeyword || undefined,
       },
     ],
     queryFn: () =>
@@ -59,6 +62,7 @@ const QuoteBrowser = () => {
         tradition: tradition && tradition !== "all" ? tradition : undefined,
         category: category && category !== "all" ? category : undefined,
         author: author || undefined,
+        q: searchKeyword || undefined,
       }),
     select: (res) => ({
       total: res.total,
@@ -158,28 +162,26 @@ const QuoteBrowser = () => {
 
             <div className="space-y-2">
               <Label className="text-foreground">Category</Label>
-              <Select value={category} onValueChange={setCategory}>
-                <SelectTrigger className="bg-background/50 border-white/20 text-foreground">
-                  <SelectValue placeholder="All categories" />
-                </SelectTrigger>
-                <SelectContent className="bg-background border-white/20">
-                  <SelectItem value="all">All categories</SelectItem>
-                  <SelectItem value="Wisdom">Wisdom</SelectItem>
-                  <SelectItem value="Love">Love</SelectItem>
-                  <SelectItem value="Peace">Peace</SelectItem>
-                  <SelectItem value="Courage">Courage</SelectItem>
-                  <SelectItem value="Growth">Growth</SelectItem>
-                </SelectContent>
-              </Select>
+              <AsyncCategorySelect
+                value={category || "all"}
+                onChange={(val) => { setCategory(val); setPage(1); }}
+                tradition={tradition}
+                minCount={5}
+                limit={50}
+                className="w-full bg-background/50 border-white/20 text-foreground"
+              />
             </div>
 
             <div className="space-y-2">
               <Label className="text-foreground">Author</Label>
-              <Input
-                placeholder="Filter by author..."
-                value={author}
-                onChange={(e) => setAuthor(e.target.value)}
-                className="bg-background/50 border-white/20 text-foreground placeholder:text-muted-foreground"
+              <AsyncAuthorSelect
+                value={author || "all"}
+                onChange={(val) => { setAuthor(val === "all" ? "" : val); setPage(1); }}
+                tradition={tradition}
+                category={category}
+                minCount={2}
+                limit={50}
+                className="w-full bg-background/50 border-white/20 text-foreground"
               />
             </div>
           </div>

@@ -24,9 +24,9 @@ except Exception:
 
 
 def clean_text(text: Optional[str]) -> str:
-    """Normalize quote text: strip, remove non-UTF8, collapse spaces.
+    """Normalize quote text by trimming, removing invalid bytes, and collapsing spaces.
 
-    Keeps case; lowercasing is applied only to search queries.
+    Case is preserved here (lowercasing is applied to search queries only).
     """
     if text is None:
         return ""
@@ -47,10 +47,10 @@ def _regex_sentence_split(text: str) -> List[str]:
 
 
 def chunk_text(text: str, tokenizer, max_tokens: int = 512) -> List[str]:
-    """Return [text] if within token limit, else sentence-split into chunks.
+    """Return [text] if within token limit; otherwise split into sentences.
 
-    - Uses the model's tokenizer to estimate token length without emitting warnings.
-    - If over limit, returns list of sentences (not re-packed) to keep it simple.
+    - Uses the model tokenizer to estimate token length without warnings.
+    - If over limit, returns a list of sentences (not re-packed) for simplicity.
     """
     if not text:
         return []

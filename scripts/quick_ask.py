@@ -11,7 +11,7 @@ if REPO_ROOT not in sys.path:
 
 
 def main() -> int:
-    from app.orchestrator import Orchestrator
+    from app.core.orchestrator import Orchestrator
 
     parser = argparse.ArgumentParser(description="Ask a question through the retrieval+generation pipeline")
     parser.add_argument("question", nargs="?", default="How to cope with grief?", help="User question")

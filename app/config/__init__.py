@@ -20,7 +20,8 @@ except Exception:  # pragma: no cover
     load_dotenv = None  # type: ignore
 
 
-PROJECT_ROOT: Path = Path(__file__).resolve().parent.parent
+# NOTE: this file lives at app/config/__init__.py; the repo root is two levels up
+PROJECT_ROOT: Path = Path(__file__).resolve().parents[2]
 
 PROMPT_TEMPLATE = (
     """You are a compassionate assistant who responds with empathy and reflection.
@@ -178,5 +179,6 @@ def load_settings() -> Settings:
 
 
 SETTINGS: Settings = load_settings()
+
 
 
