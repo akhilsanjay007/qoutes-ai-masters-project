@@ -12,6 +12,7 @@ import {
 } from "@/components/ui/select";
 import { useToast } from "@/hooks/use-toast";
 import { api, type Quote } from "@/lib/api";
+import AsyncCategorySelect from "@/components/AsyncCategorySelect";
 
 
 const QuoteSlideshow = () => {
@@ -25,7 +26,7 @@ const QuoteSlideshow = () => {
 
   // Dynamic traditions loaded from backend plus an "all" option
   const [traditions, setTraditions] = useState<string[]>(["all"]);
-  const categories = ["all", "Wisdom", "Compassion", "Truth", "Peace", "Love", "Mindfulness"];
+  // Categories now come from AsyncCategorySelect backed by /api/categories
 
   useEffect(() => {
     api
@@ -152,18 +153,14 @@ const QuoteSlideshow = () => {
             </SelectContent>
           </Select>
 
-          <Select value={category} onValueChange={(value) => { setCategory(value); handleFilterChange(); }}>
-            <SelectTrigger className="w-[180px] bg-background/80 border-border text-foreground">
-              <SelectValue placeholder="Select category" />
-            </SelectTrigger>
-            <SelectContent className="bg-background border-border z-50">
-              {categories.map((c) => (
-                <SelectItem key={c} value={c} className="text-foreground">
-                  {c === "all" ? "All Categories" : c}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
+          <AsyncCategorySelect
+            value={category}
+            onChange={(val) => { setCategory(val); handleFilterChange(); }}
+            tradition={tradition}
+            minCount={5}
+            limit={50}
+            className="w-[180px] bg-background/80 border-border text-foreground"
+          />
         </div>
 
         <div className="flex gap-2">
