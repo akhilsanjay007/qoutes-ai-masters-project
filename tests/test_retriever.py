@@ -163,7 +163,7 @@ def patch_embeddings(monkeypatch):
 def test_returns_results_and_metadata(temp_chroma_dir):
     _build_tiny_collection(temp_chroma_dir, collection_name="quotes")
 
-    from app.retriever import retrieve_texts
+    from app.core.retriever import retrieve_texts
 
     results = retrieve_texts(
         "hope and love",
@@ -182,7 +182,7 @@ def test_returns_results_and_metadata(temp_chroma_dir):
 def test_keyword_relevance_heuristic(temp_chroma_dir):
     _build_tiny_collection(temp_chroma_dir, collection_name="quotes")
 
-    from app.retriever import retrieve_texts
+    from app.core.retriever import retrieve_texts
 
     query = "grief and love"
     results = retrieve_texts(query, top_k=3, persist_dir=temp_chroma_dir, collection_name="quotes")
