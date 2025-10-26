@@ -11,6 +11,7 @@ const ReflectionPrompt = () => {
   const [reflection, setReflection] = useState("");
   const [isLoading, setIsLoading] = useState(false);
   const [isSpeaking, setIsSpeaking] = useState(false);
+  const [audioUrl, setAudioUrl] = useState<string | null>(null);
   const { toast } = useToast();
 
   const handleSubmit = async () => {
@@ -44,12 +45,15 @@ const ReflectionPrompt = () => {
     setPrompt("");
     setReflection("");
     if (isSpeaking) {
-      window.speechSynthesis.cancel();
       setIsSpeaking(false);
+    }
+    if (audioUrl) {
+      URL.revokeObjectURL(audioUrl);
+      setAudioUrl(null);
     }
   };
 
-  const handleTextToSpeech = () => {
+  const handleTextToSpeech = async () => {
     if (!reflection) {
       toast({
         title: "No reflection",
@@ -59,25 +63,39 @@ const ReflectionPrompt = () => {
       return;
     }
 
-    if (isSpeaking) {
-      window.speechSynthesis.cancel();
+    try {
+      if (isSpeaking) {
+        setIsSpeaking(false);
+        if (audioUrl) {
+          URL.revokeObjectURL(audioUrl);
+          setAudioUrl(null);
+        }
+        return;
+      }
+
+      const blob = await api.getTtsAudio(reflection);
+      if (audioUrl) URL.revokeObjectURL(audioUrl);
+      const url = URL.createObjectURL(blob);
+      setAudioUrl(url);
+
+      const audio = new Audio(url);
+      audio.onended = () => {
+        setIsSpeaking(false);
+        URL.revokeObjectURL(url);
+        setAudioUrl(null);
+      };
+      audio.onerror = () => {
+        setIsSpeaking(false);
+        URL.revokeObjectURL(url);
+        setAudioUrl(null);
+        toast({ title: "Speech error", description: "Failed to play audio.", variant: "destructive" });
+      };
+      setIsSpeaking(true);
+      audio.play();
+    } catch (err) {
       setIsSpeaking(false);
-      return;
+      toast({ title: "TTS error", description: (err as Error).message || "Failed to synthesize.", variant: "destructive" });
     }
-
-    const utterance = new SpeechSynthesisUtterance(reflection);
-    utterance.onend = () => setIsSpeaking(false);
-    utterance.onerror = () => {
-      setIsSpeaking(false);
-      toast({
-        title: "Speech error",
-        description: "Failed to play text-to-speech.",
-        variant: "destructive",
-      });
-    };
-
-    window.speechSynthesis.speak(utterance);
-    setIsSpeaking(true);
   };
 
   return (
