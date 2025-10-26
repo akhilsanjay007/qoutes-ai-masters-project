@@ -10,6 +10,7 @@ from app.api import api_router
 from app.api.meta import router as meta_router
 from app.api.quotes import router as quotes_router
 from app.api.rag import router as rag_router
+from app.api.tts import router as tts_router
 from app.services.metrics import observe_error, observe_request
 from app.api._errors import global_exception_handler
 
@@ -42,6 +43,7 @@ def create_app() -> FastAPI:
     api_router.include_router(meta_router)
     api_router.include_router(quotes_router)
     api_router.include_router(rag_router)
+    api_router.include_router(tts_router)
     app.include_router(api_router)
 
     @app.get("/api/health")
