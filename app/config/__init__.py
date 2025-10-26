@@ -102,11 +102,13 @@ def _env_float(name: str, default: float) -> float:
 @dataclass(frozen=True)
 class KeysConfig:
     openai_api_key: Optional[str]
+    azure_speech_key: Optional[str]
 
 
 @dataclass(frozen=True)
 class EndpointsConfig:
     openai_base_url: Optional[str]
+    azure_speech_region: Optional[str]
 
 
 @dataclass(frozen=True)
@@ -130,6 +132,18 @@ class LLMConfig:
 
 
 @dataclass(frozen=True)
+class AzureSpeechDefaults:
+    voice_name: str
+    # One of SpeechSynthesisOutputFormat names; we will map to SDK enum in code
+    audio_format: str
+    default_style: str
+    style_degree: float
+    prosody_rate: str
+    prosody_pitch: str
+    prosody_volume: str
+
+
+@dataclass(frozen=True)
 class Settings:
     project_root: Path
     keys: KeysConfig
@@ -137,6 +151,7 @@ class Settings:
     paths: PathsConfig
     retrieval: RetrievalConfig
     llm: LLMConfig
+    azure_speech: AzureSpeechDefaults
 
 
 def load_settings() -> Settings:
@@ -144,10 +159,12 @@ def load_settings() -> Settings:
 
     keys = KeysConfig(
         openai_api_key=_env_str("OPENAI_API_KEY"),
+        azure_speech_key=_env_str("AZURE_SPEECH_KEY"),
     )
 
     endpoints = EndpointsConfig(
         openai_base_url=_env_str("OPENAI_BASE_URL"),
+        azure_speech_region=_env_str("AZURE_SPEECH_REGION"),
     )
 
     paths = PathsConfig(
@@ -168,6 +185,17 @@ def load_settings() -> Settings:
         openai_temperature=_env_float("OPENAI_TEMPERATURE", 0.0),
     )
 
+    azure_speech = AzureSpeechDefaults(
+        voice_name=_env_str("AZURE_SPEECH_VOICE_NAME", "en-US-GuyNeural") or "en-US-GuyNeural",
+        audio_format=_env_str("AZURE_SPEECH_AUDIO_FORMAT", "Audio48Khz192KBitRateMonoMp3")
+        or "Audio48Khz192KBitRateMonoMp3",
+        default_style=_env_str("AZURE_SPEECH_DEFAULT_STYLE", "empathetic") or "empathetic",
+        style_degree=float(_env_str("AZURE_SPEECH_STYLE_DEGREE", "1.3") or 1.3),
+        prosody_rate=_env_str("AZURE_SPEECH_PROSODY_RATE", "-15%") or "-15%",
+        prosody_pitch=_env_str("AZURE_SPEECH_PROSODY_PITCH", "-3st") or "-3st",
+        prosody_volume=_env_str("AZURE_SPEECH_PROSODY_VOLUME", "-1dB") or "-1dB",
+    )
+
     return Settings(
         project_root=PROJECT_ROOT,
         keys=keys,
@@ -175,6 +203,7 @@ def load_settings() -> Settings:
         paths=paths,
         retrieval=retrieval,
         llm=llm,
+        azure_speech=azure_speech,
     )
 
 

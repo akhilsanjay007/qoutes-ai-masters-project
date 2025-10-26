@@ -119,6 +119,40 @@ export const api = {
     if (params.q) sp.set("q", params.q);
     return jsonFetch<ListQuotesResponse>(`/api/quotes?${sp.toString()}`);
   },
+  
+  getTtsAudio: async (
+    text: string,
+    options?: {
+      voiceName?: string;
+      audioFormat?: string;
+      style?: string;
+      styleDegree?: number;
+      prosodyRate?: string;
+      prosodyPitch?: string;
+      prosodyVolume?: string;
+    }
+  ) => {
+    const res = await fetch(`/api/tts`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        text,
+        voice_name: options?.voiceName,
+        audio_format: options?.audioFormat,
+        style: options?.style,
+        style_degree: options?.styleDegree,
+        prosody_rate: options?.prosodyRate,
+        prosody_pitch: options?.prosodyPitch,
+        prosody_volume: options?.prosodyVolume,
+      }),
+    });
+    if (!res.ok) {
+      const body = await res.text().catch(() => "");
+      throw new Error(`TTS failed: ${res.status} ${res.statusText} ${body}`.trim());
+    }
+    const blob = await res.blob();
+    return blob;
+  },
 };
 
 export type { QuoteRecord as Quote };

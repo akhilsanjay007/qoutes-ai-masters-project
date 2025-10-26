@@ -118,10 +118,18 @@ const QuoteBrowser = () => {
     setPage(1);
   };
 
-  const handleTextToSpeech = (quote: Quote) => {
-    // Placeholder for TTS integration
-    console.log("TTS requested for:", quote);
-    // You can connect this to your backend TTS API later
+  const handleTextToSpeech = async (quote: Quote) => {
+    try {
+      const text = `${quote.quote} — ${quote.author}`;
+      const blob = await api.getTtsAudio(text);
+      const url = URL.createObjectURL(blob);
+      const audio = new Audio(url);
+      audio.onended = () => URL.revokeObjectURL(url);
+      audio.onerror = () => URL.revokeObjectURL(url);
+      audio.play();
+    } catch (err) {
+      console.error("TTS failed", err);
+    }
   };
 
   return (
