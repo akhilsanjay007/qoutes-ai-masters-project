@@ -13,3 +13,5 @@ orjson
 python-dotenv
 pytest
 openai
+requests
+azure-cognitiveservices-speech
