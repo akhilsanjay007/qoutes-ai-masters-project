@@ -1,3 +1,4 @@
+from collections import defaultdict
 from typing import Any, Dict, Optional
 
 from cachetools import TTLCache
