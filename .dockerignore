@@ -1,0 +1,64 @@
+# Environment files (secrets should not be in image)
+
+.env
+.env.local
+.env.*.local
+
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+.venv/
+venv/
+ENV/
+env/
+
+# IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+
+# Git
+.git/
+.gitignore
+.gitattributes
+
+# Documentation
+README.md
+*.md
+
+# Frontend - exclude node_modules and dist, but keep source for build
+ui/node_modules/
+ui/dist/
+ui/.vite/
+ui/build/
+node_modules/
+
+# Testing
+.pytest_cache/
+.coverage
+htmlcov/
+tests/
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Data files and scripts (not needed at runtime)
+data/
+chroma/
+scripts/
+
+# Logs
+*.log
+transform_log.txt
+
+# Build artifacts
+dist/
+build/
+*.egg-info/
+

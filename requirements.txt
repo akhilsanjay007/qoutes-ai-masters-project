@@ -1,6 +1,6 @@
-torch>=2.0.0
+# torch>=2.0.0  # Installed separately as CPU-only build in Dockerfile
 sentence-transformers
-chromadb
+chromadb==1.0.20
 numpy
 tqdm
 fastapi
@@ -15,3 +15,5 @@ pytest
 openai
 requests
 azure-cognitiveservices-speech
+azure-storage-blob
+azure-storage-file-share

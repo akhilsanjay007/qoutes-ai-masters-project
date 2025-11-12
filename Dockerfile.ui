@@ -1,0 +1,50 @@
+# UI Dockerfile - Multi-stage build for React application
+# Stage 1: Build the React UI
+FROM node:18-alpine AS ui-builder
+
+WORKDIR /app/ui
+
+# Copy UI package files
+COPY ui/package.json ui/package-lock.json ./
+
+# Install UI dependencies
+RUN npm ci
+
+# Copy UI source code
+COPY ui/ ./
+
+# Build the UI for production
+RUN npm run build
+
+# Stage 2: Serve with nginx
+FROM nginx:alpine
+
+# Install wget for healthcheck
+RUN apk add --no-cache wget
+
+# Copy built UI from builder stage
+COPY --from=ui-builder /app/ui/dist /usr/share/nginx/html
+
+# Copy nginx configuration template
+COPY ui/nginx.conf.template /etc/nginx/templates/default.conf.template
+
+# Copy custom entrypoint script that substitutes BACKEND_URL
+# This avoids conflicts with nginx's $variables (like $host, $uri, etc.)
+COPY ui/docker-entrypoint-ui.sh /docker-entrypoint-ui.sh
+RUN chmod +x /docker-entrypoint-ui.sh
+
+# Set default backend URL (for docker-compose)
+# Can be overridden via environment variable for Azure deployment
+ENV BACKEND_URL=http://backend:8000
+
+# Expose port 80
+EXPOSE 80
+
+# Health check
+HEALTHCHECK --interval=30s --timeout=10s --start-period=10s --retries=3 \
+    CMD wget --no-verbose --tries=1 --spider http://localhost/ || exit 1
+
+# Use custom entrypoint that substitutes BACKEND_URL, then calls nginx entrypoint
+ENTRYPOINT ["/docker-entrypoint-ui.sh"]
+CMD ["nginx", "-g", "daemon off;"]
+

@@ -16,6 +16,11 @@ export default defineConfig(({ mode }) => ({
       },
     },
   },
+  build: {
+    outDir: "dist",
+    assetsDir: "assets",
+    emptyOutDir: true,
+  },
   plugins: [react()],
   resolve: {
     alias: {
